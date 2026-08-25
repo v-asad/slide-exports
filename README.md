@@ -39,24 +39,30 @@ Interactive docs: <http://127.0.0.1:8000/docs> · health: `GET /health`.
 
 ### Request body
 
-The same payload the Next.js client already posts to `/api/export-pdf`, so the
-app can call this service without reshaping anything:
-
 ```jsonc
 {
+  "slideCount": 12,                    // optional; checked against the array
+  "theme": "…css…",                    // the deck stylesheet
   "title": "Q3 Board Review",          // optional, used for the filename
   "slides": [
-    {
-      "html": "<section class=\"slide\">…</section>",
-      "theme": "<style>…</style>"      // the stylesheet this slide was authored against
-    }
+    { "id": 1, "html": "<div class=\"slide\">…</div>" },
+    { "id": 2, "html": "<div class=\"slide\">…</div>" }
   ]
 }
 ```
 
-`theme` may also be given once at the top level and applies to any slide that
-omits its own. It accepts either a full `<style>…</style>` block (what the app
-sends) or raw CSS (what `theme.css` on disk contains).
+* **`theme`** is one deck-wide stylesheet. It accepts raw CSS (what the client
+  sends, and what `theme.css` on disk holds) or a full `<style>…</style>` block —
+  the service wraps it either way.
+* **`slideCount`**, when present, must match `slides.length`. A mismatch usually
+  means a truncated body, so it fails with a 400 rather than quietly exporting a
+  short deck.
+* **`id`** is the client's own slide id. It names the files in the PNG zip
+  (`deck-01.png`, `deck-07.png`, zero-padded so they sort in order) and can
+  select a slide for `/thumbnail`. Omit it and position is used instead.
+* A per-slide **`theme`** is still accepted and overrides the deck theme for
+  that slide, so the older Next.js export call (`slides: [{html, theme}]`) keeps
+  working unchanged.
 
 Per-endpoint extras, all optional:
 
@@ -65,7 +71,8 @@ Per-endpoint extras, all optional:
 | `scale` | `/export/png` | `1` | 0.25–3 (device pixel ratio) |
 | `scale` | `/export/pptx` | `2` | 1–3 |
 | `width` | `/thumbnail` | `1280` | 320–1920 (16:9 is kept) |
-| `index` | `/thumbnail` | `0` | 0-based; 0 is the cover |
+| `index` | `/thumbnail` | `0` | 0-based position; 0 is the cover |
+| `slide_id` | `/thumbnail` | — | Select by the client's `id` instead of position |
 
 ```bash
 curl -s -X POST localhost:8000/export/pdf \
@@ -73,7 +80,7 @@ curl -s -X POST localhost:8000/export/pdf \
 
 curl -s -X POST localhost:8000/thumbnail \
   -H 'content-type: application/json' \
-  -d '{"width":640,"title":"deck","theme":"<style>…</style>","slides":[{"html":"…"}]}' \
+  -d '{"width":640,"theme":"…","slides":[{"id":1,"html":"…"}]}' \
   -o cover.png
 ```
 

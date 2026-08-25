@@ -28,8 +28,12 @@ def load_deck(directory: pathlib.Path) -> dict:
         sys.exit(f"no slides/*.html under {directory}")
     return {
         "title": directory.name,
+        "slideCount": len(slides),
         "theme": theme,  # raw CSS: the service wraps it in <style> itself
-        "slides": [{"html": p.read_text(encoding="utf-8")} for p in slides],
+        "slides": [
+            {"id": i, "html": p.read_text(encoding="utf-8")}
+            for i, p in enumerate(slides, start=1)
+        ],
     }
 
 
