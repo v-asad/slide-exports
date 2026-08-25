@@ -148,7 +148,37 @@ PowerPoint. PDF keeps real, selectable text; use that when text matters.
 | `RENDER_CONCURRENCY` | `4` | Simultaneous browser contexts |
 | `RENDER_TIMEOUT_MS` | `120000` | Per-page timeout |
 | `FONT_SETTLE_MS` | `1500` | Grace period after `document.fonts.ready` |
-| `CORS_ORIGINS` | `http://localhost:3000` | Comma separated, or `*` |
+| `CORS_ORIGINS` | *(empty)* | Comma-separated allow-list for deployed front ends, or `*` |
+| `CORS_ORIGIN_REGEX` | loopback, any port | Overrides the default origin pattern |
+| `CORS_ALLOW_CREDENTIALS` | `false` | Only if the client sends cookies |
+
+## CORS
+
+Any **loopback origin on any port** is allowed out of the box —
+`http://localhost:3000`, `http://127.0.0.1:3000`, `:3001`, `:5173`, `[::1]`.
+Those are all *different* origins to a browser, so allowing only one of them is
+the usual cause of a surprise CORS failure. For a deployed front end, set an
+explicit list:
+
+```bash
+CORS_ORIGINS=https://decks.example.com,https://staging.example.com
+```
+
+`GET /health` echoes the active CORS configuration, which is the fastest way to
+tell whether a rejected request is a config problem or something else.
+
+Three details that make a browser say "CORS error" when the cause is elsewhere,
+all handled here and pinned by `tests/test_cors.py`:
+
+* **Request headers are unrestricted** (`allow_headers=["*"]`). Listing them
+  explicitly breaks preflight the moment the client adds an auth or tracing
+  header.
+* **`Content-Disposition` is exposed**, so JavaScript can read the download
+  filename. Without it the fetch succeeds but the file saves with no name.
+* **Error responses carry CORS headers too.** The body-size guard returns a 413
+  without reaching the router, so it is registered *inside* the CORS layer —
+  otherwise the browser reports a generic CORS failure instead of the 413 the
+  client can act on.
 
 ## Tests
 
@@ -157,7 +187,8 @@ pytest                       # contract tests + real-browser render tests
 pytest tests/test_contract.py    # no browser needed
 ```
 
-The render tests skip themselves when no browser can be launched. They check
+`tests/test_cors.py` and `tests/test_contract.py` need no browser; the render
+tests skip themselves when none can be launched. They check
 page count and PDF page size (1440×810 pt = 1920×1080 px at 96 dpi — anything
 else means Chrome rescaled to A4), PNG dimensions and scaling, PPTX slide size
 and media count, that PDF text stays selectable, that the reveal animation does
