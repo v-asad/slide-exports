@@ -34,7 +34,7 @@ def pdf_pages(blob: bytes) -> int:
 
 
 def test_pdf_is_paginated_at_canvas_size(client):
-    r = client.post("/export/pdf", json=deck(3))
+    r = client.post("/export?format=pdf", json=deck(3))
     assert r.status_code == 200, r.text
     assert r.headers["content-type"] == "application/pdf"
     assert r.headers["content-disposition"] == 'attachment; filename="Q3 Review  Halden.pdf"'
@@ -48,13 +48,13 @@ def test_pdf_is_paginated_at_canvas_size(client):
 
 
 def test_pdf_keeps_text_selectable(client):
-    body = client.post("/export/pdf", json=deck(1)).content
+    body = client.post("/export?format=pdf", json=deck(1)).content
     # A font program embedded means real text, not a screenshot of text.
     assert b"/FontFile2" in body or b"/FontFile3" in body
 
 
 def test_png_zip_holds_one_image_per_slide(client):
-    r = client.post("/export/png", json=deck(3))
+    r = client.post("/export?format=png", json=deck(3))
     assert r.status_code == 200, r.text
     assert r.headers["content-type"] == "application/zip"
     with zipfile.ZipFile(io.BytesIO(r.content)) as zf:
@@ -66,14 +66,13 @@ def test_png_zip_holds_one_image_per_slide(client):
 
 
 def test_png_scale_multiplies_pixels(client):
-    body = deck(1)
-    body["scale"] = 2
-    with zipfile.ZipFile(io.BytesIO(client.post("/export/png", json=body).content)) as zf:
+    r = client.post("/export?format=png&scale=2", json=deck(1))
+    with zipfile.ZipFile(io.BytesIO(r.content)) as zf:
         assert png_size(zf.read(zf.namelist()[0])) == (3840, 2160)
 
 
 def test_pptx_is_widescreen_with_one_slide_each(client):
-    r = client.post("/export/pptx", json=deck(2))
+    r = client.post("/export?format=pptx", json=deck(2))
     assert r.status_code == 200, r.text
     with zipfile.ZipFile(io.BytesIO(r.content)) as zf:
         names = zf.namelist()
@@ -85,9 +84,7 @@ def test_pptx_is_widescreen_with_one_slide_each(client):
 
 
 def test_thumbnail_returns_the_cover_at_the_requested_width(client):
-    body = deck(4)
-    body["width"] = 640
-    r = client.post("/thumbnail", json=body)
+    r = client.post("/export?format=thumbnail&width=640", json=deck(4))
     assert r.status_code == 200, r.text
     assert r.headers["content-type"] == "image/png"
     assert "cover" in r.headers["content-disposition"]
@@ -95,11 +92,14 @@ def test_thumbnail_returns_the_cover_at_the_requested_width(client):
 
 
 def test_thumbnail_can_target_another_slide(client):
-    body = deck(4)
-    body["index"] = 2
-    r = client.post("/thumbnail", json=body)
+    r = client.post("/export?format=thumbnail&index=2", json=deck(4))
     assert r.status_code == 200
     assert "slide-3" in r.headers["content-disposition"]
+
+    # …and by the client's own id
+    r = client.post("/export?format=thumbnail&slide_id=4", json=deck(4))
+    assert r.status_code == 200
+    assert "slide-4" in r.headers["content-disposition"]
 
 
 def test_reveal_animation_does_not_capture_blank(client):
@@ -107,7 +107,7 @@ def test_reveal_animation_does_not_capture_blank(client):
     raced it, the slide would come back as flat background."""
     from PIL import Image
 
-    r = client.post("/thumbnail", json={**deck(1), "width": 960})
+    r = client.post("/export?format=thumbnail&width=960", json=deck(1))
     img = Image.open(io.BytesIO(r.content)).convert("RGB")
     # The heading is near-white (#F1F0EC) on a near-black ground, and it is the
     # only light element inside .r1 — so light pixels prove the reveal finished.
@@ -120,7 +120,7 @@ def test_mixed_theme_deck_keeps_every_slide_on_its_own_stylesheet(client):
     would let the last :root win and turn the dark slides light."""
     from PIL import Image
 
-    r = client.post("/export/png", json=mixed_deck())
+    r = client.post("/export?format=png", json=mixed_deck())
     assert r.status_code == 200, r.text
     with zipfile.ZipFile(io.BytesIO(r.content)) as zf:
         shades = []
@@ -136,17 +136,17 @@ def test_zip_names_follow_client_slide_ids(client):
     body = deck(2)
     body["slides"][0]["id"] = 41
     body["slides"][1]["id"] = 7
-    r = client.post("/export/png", json=body)
+    r = client.post("/export?format=png", json=body)
     with zipfile.ZipFile(io.BytesIO(r.content)) as zf:
         assert zf.namelist() == ["Q3 Review  Halden-41.png", "Q3 Review  Halden-07.png"]
 
 
 def test_legacy_payload_still_renders(client):
-    r = client.post("/export/pdf", json=legacy_deck(2))
+    r = client.post("/export?format=pdf", json=legacy_deck(2))
     assert r.status_code == 200, r.text
     assert pdf_pages(r.content) == 2
 
 
 def test_mixed_theme_pdf_keeps_page_order(client):
-    body = client.post("/export/pdf", json=mixed_deck()).content
+    body = client.post("/export?format=pdf", json=mixed_deck()).content
     assert pdf_pages(body) == 3

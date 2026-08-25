@@ -2,8 +2,8 @@
 
 The decks come from the HTML Slides lab: each slide is a self-contained
 `<section class="slide">` on a fixed 1920x1080 canvas, paired with the
-stylesheet it was authored against. This service turns a posted deck into a
-PDF, a set of PNGs, a PPTX, or a single cover thumbnail.
+stylesheet it was authored against. A single POST /export turns a posted deck
+into a PDF, a set of PNGs, a PPTX, or a cover thumbnail, chosen with ?format.
 
 Endpoints deliberately mirror the conventions in the parent app's app/api
 routes: JSON in, a file plus Content-Disposition out, and `{"error": "..."}`
@@ -21,7 +21,7 @@ from fastapi.responses import JSONResponse
 from . import errors
 from .config import settings
 from .renderer import renderer
-from .routers import exports, thumbnail
+from .routers import export
 
 logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
 log = logging.getLogger("slide-exports")
@@ -79,8 +79,7 @@ app.add_middleware(
 
 
 errors.install(app)
-app.include_router(exports.router)
-app.include_router(thumbnail.router)
+app.include_router(export.router)
 
 
 @app.get("/health", tags=["meta"], summary="Renderer status")

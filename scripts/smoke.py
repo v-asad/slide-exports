@@ -65,15 +65,16 @@ def main() -> int:
 
     with ctx as client:
         calls = [
-            ("/export/pdf", deck, "pdf"),
-            ("/export/png", {**deck, "scale": 1}, "zip"),
-            ("/export/pptx", {**deck, "scale": 2}, "pptx"),
-            ("/thumbnail", {**deck, "width": 960}, "png"),
+            ("format=pdf", "pdf"),
+            ("format=png&scale=1", "zip"),
+            ("format=pptx&scale=2", "pptx"),
+            ("format=thumbnail&width=960", "png"),
         ]
         failed = 0
-        for path, body, ext in calls:
-            r = client.post(path, json=body)
-            name = path.strip("/").replace("/", "-")
+        for query, ext in calls:
+            path = f"/export?{query}"
+            r = client.post(path, json=deck)
+            name = query.split("&")[0].split("=")[1]
             if r.status_code != 200:
                 print(f"  {path:<16} FAILED {r.status_code} {r.text[:120]}")
                 failed += 1

@@ -29,14 +29,14 @@ def client():
     ],
 )
 def test_loopback_origins_pass_preflight(client, origin):
-    r = client.options("/export/pdf", headers={"Origin": origin, **PREFLIGHT})
+    r = client.options("/export?format=pdf", headers={"Origin": origin, **PREFLIGHT})
     assert r.status_code == 200
     assert r.headers["access-control-allow-origin"] == origin
 
 
 def test_foreign_origin_is_refused(client):
     r = client.options(
-        "/export/pdf", headers={"Origin": "https://evil.example.com", **PREFLIGHT}
+        "/export?format=pdf", headers={"Origin": "https://evil.example.com", **PREFLIGHT}
     )
     assert r.status_code == 400
     assert "access-control-allow-origin" not in r.headers
@@ -46,7 +46,7 @@ def test_any_request_header_is_allowed(client):
     """Listing headers explicitly breaks preflight the first time the client
     adds an auth or tracing header."""
     r = client.options(
-        "/export/pdf",
+        "/export?format=pdf",
         headers={
             "Origin": "http://localhost:3000",
             "Access-Control-Request-Method": "POST",
@@ -59,7 +59,7 @@ def test_any_request_header_is_allowed(client):
 def test_error_responses_still_carry_cors_headers(client):
     """A 400 raised deep in the stack must not surface to the browser as a
     generic CORS failure."""
-    r = client.post("/export/pdf", json={"title": "x"}, headers={"Origin": "http://localhost:3000"})
+    r = client.post("/export?format=pdf", json={"title": "x"}, headers={"Origin": "http://localhost:3000"})
     assert r.status_code == 400
     assert r.headers["access-control-allow-origin"] == "http://localhost:3000"
 
@@ -68,7 +68,7 @@ def test_413_short_circuit_carries_cors_headers(client):
     """The body-size guard returns without reaching the router; it sits inside
     the CORS layer so the client still sees a 413 rather than a CORS error."""
     r = client.post(
-        "/export/pdf",
+        "/export?format=pdf",
         content=b"{}",
         headers={
             "Origin": "http://localhost:3000",
@@ -83,9 +83,9 @@ def test_413_short_circuit_carries_cors_headers(client):
 def test_download_filename_is_readable_by_js(client):
     """Without expose_headers the fetch succeeds but JS cannot read the
     filename, so downloads land as "download" with no extension."""
-    r = client.options("/thumbnail", headers={"Origin": "http://localhost:3000", **PREFLIGHT})
+    r = client.options("/export?format=thumbnail", headers={"Origin": "http://localhost:3000", **PREFLIGHT})
     assert r.status_code == 200
-    r = client.post("/thumbnail", json=deck(1), headers={"Origin": "http://localhost:3000"})
+    r = client.post("/export?format=thumbnail", json=deck(1), headers={"Origin": "http://localhost:3000"})
     exposed = r.headers.get("access-control-expose-headers", "")
     assert "Content-Disposition" in exposed
 

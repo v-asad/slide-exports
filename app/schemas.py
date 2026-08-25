@@ -11,9 +11,10 @@ A per-slide `theme` is still accepted so the existing Next.js export call
 from __future__ import annotations
 
 import re
-from typing import Optional
+from enum import Enum
+from typing import ClassVar, Optional
 
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from .config import settings
 
@@ -76,28 +77,69 @@ class DeckRequest(BaseModel):
         return cleaned or "deck"
 
 
-class PngRequest(DeckRequest):
-    scale: float = Field(1.0, ge=0.25, le=3.0, description="Device pixel ratio for the capture.")
+class ExportFormat(str, Enum):
+    pdf = "pdf"
+    png = "png"
+    pptx = "pptx"
+    thumbnail = "thumbnail"
 
 
-class PptxRequest(DeckRequest):
-    scale: float = Field(2.0, ge=1.0, le=3.0, description="Capture scale; 2x keeps text crisp.")
+class ExportOptions(BaseModel):
+    """Everything that shapes the output, taken from the query string so the
+    body stays exactly the deck the client already holds.
 
+    Options are left as None until the format is known, so an option that was
+    never sent can be told apart from one sent at its default — that is what
+    lets an inapplicable option be reported rather than silently ignored.
+    """
 
-class ThumbnailRequest(DeckRequest):
-    width: int = Field(1280, ge=320, le=1920, description="Output width in pixels; 16:9 is kept.")
-    index: int = Field(0, ge=0, description="Which slide to shoot. 0 is the cover.")
-    slide_id: Optional[int] = Field(
-        None, description="Select by the client's slide id instead of position."
-    )
+    model_config = ConfigDict(extra="forbid")  # catches ?fromat=pdf
+
+    format: ExportFormat
+    scale: Optional[float] = Field(None, ge=0.25, le=3.0, description="png, pptx: pixel ratio.")
+    width: Optional[int] = Field(None, ge=320, le=1920, description="thumbnail: output width.")
+    index: Optional[int] = Field(None, ge=0, description="thumbnail: 0-based slide position.")
+    slide_id: Optional[int] = Field(None, description="thumbnail: select by the client's slide id.")
+
+    # Which options mean anything for which format. ClassVar keeps pydantic from
+    # treating these lookup tables as fields.
+    APPLIES: ClassVar[dict[str, tuple[ExportFormat, ...]]] = {
+        "scale": (ExportFormat.png, ExportFormat.pptx),
+        "width": (ExportFormat.thumbnail,),
+        "index": (ExportFormat.thumbnail,),
+        "slide_id": (ExportFormat.thumbnail,),
+    }
+    DEFAULT_SCALE: ClassVar[dict[ExportFormat, float]] = {
+        ExportFormat.png: 1.0,
+        ExportFormat.pptx: 2.0,
+    }
 
     @model_validator(mode="after")
-    def _resolve_target(self) -> "ThumbnailRequest":
+    def _options_match_format(self) -> "ExportOptions":
+        for name, formats in self.APPLIES.items():
+            if getattr(self, name) is not None and self.format not in formats:
+                allowed = " or ".join(f"format={f.value}" for f in formats)
+                raise ValueError(f"{name} applies to {allowed}, not format={self.format.value}")
+        if self.index is not None and self.slide_id is not None:
+            raise ValueError("send index or slide_id, not both")
+        return self
+
+    @property
+    def capture_scale(self) -> float:
+        return self.scale if self.scale is not None else self.DEFAULT_SCALE.get(self.format, 1.0)
+
+    @property
+    def thumb_width(self) -> int:
+        return self.width if self.width is not None else 1280
+
+    def target_index(self, deck: DeckRequest) -> int:
+        """Resolve which slide a thumbnail wants, by id or by position."""
         if self.slide_id is not None:
-            match = [i for i, s in enumerate(self.slides) if s.id == self.slide_id]
+            match = [i for i, sl in enumerate(deck.slides) if sl.id == self.slide_id]
             if not match:
                 raise ValueError(f"no slide with id {self.slide_id}")
-            object.__setattr__(self, "index", match[0])
-        elif self.index >= len(self.slides):
-            raise ValueError(f"index {self.index} is past the last slide ({len(self.slides) - 1})")
-        return self
+            return match[0]
+        index = self.index or 0
+        if index >= len(deck.slides):
+            raise ValueError(f"index {index} is past the last slide ({len(deck.slides) - 1})")
+        return index

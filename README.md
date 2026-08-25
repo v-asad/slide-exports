@@ -27,15 +27,42 @@ Playwright's own build instead, set `BROWSER_CHANNEL=` and run
 
 Interactive docs: <http://127.0.0.1:8000/docs> · health: `GET /health`.
 
-## Endpoints
+## The endpoint
 
-| Method | Path | Returns | Notes |
+One route does everything. The deck goes in the body exactly as the client holds
+it; the format and its options are query parameters.
+
+```
+POST /export?format=pdf
+POST /export?format=png&scale=2
+POST /export?format=pptx
+POST /export?format=thumbnail&width=640
+POST /export?format=thumbnail&slide_id=7
+```
+
+| `format` | Returns | Notes |
+|---|---|---|
+| `pdf` | `application/pdf` | One 1920×1080 page per slide, real vector text |
+| `png` | `application/zip` | One PNG per slide, named by slide id |
+| `pptx` | `…presentationml.presentation` | 16:9, one full-bleed render per slide |
+| `thumbnail` | `image/png` | A single slide, by default the cover |
+
+`GET /health` reports renderer status, CORS config and limits.
+
+### Query options
+
+| Option | Applies to | Default | Range |
 |---|---|---|---|
-| `POST` | `/export/pdf` | `application/pdf` | One 1920×1080 page per slide, vector text |
-| `POST` | `/export/png` | `application/zip` | One PNG per slide, `scale` 0.25–3 |
-| `POST` | `/export/pptx` | `…presentationml.presentation` | 16:9, one full-bleed render per slide |
-| `POST` | `/thumbnail` | `image/png` | One slide at `width`, default the cover |
-| `GET` | `/health` | `application/json` | Renderer status and limits |
+| `format` | *required* | — | `pdf` · `png` · `pptx` · `thumbnail` |
+| `scale` | `png`, `pptx` | `1` for png, `2` for pptx | 0.25–3 (device pixel ratio) |
+| `width` | `thumbnail` | `1280` | 320–1920 (16:9 is kept) |
+| `index` | `thumbnail` | `0` | 0-based position; 0 is the cover |
+| `slide_id` | `thumbnail` | — | Select by the client's `id` instead of position |
+
+An option that does not apply to the chosen format is a 400, not a silent no-op
+— `?format=pdf&width=640` answers
+`width applies to format=thumbnail, not format=pdf`. Unknown parameters are
+rejected too, so `?fromat=pdf` fails loudly rather than exporting a default.
 
 ### Request body
 
@@ -59,29 +86,18 @@ Interactive docs: <http://127.0.0.1:8000/docs> · health: `GET /health`.
   short deck.
 * **`id`** is the client's own slide id. It names the files in the PNG zip
   (`deck-01.png`, `deck-07.png`, zero-padded so they sort in order) and can
-  select a slide for `/thumbnail`. Omit it and position is used instead.
+  select a slide for a thumbnail. Omit it and position is used instead.
 * A per-slide **`theme`** is still accepted and overrides the deck theme for
   that slide, so the older Next.js export call (`slides: [{html, theme}]`) keeps
   working unchanged.
 
-Per-endpoint extras, all optional:
-
-| Field | Endpoints | Default | Range |
-|---|---|---|---|
-| `scale` | `/export/png` | `1` | 0.25–3 (device pixel ratio) |
-| `scale` | `/export/pptx` | `2` | 1–3 |
-| `width` | `/thumbnail` | `1280` | 320–1920 (16:9 is kept) |
-| `index` | `/thumbnail` | `0` | 0-based position; 0 is the cover |
-| `slide_id` | `/thumbnail` | — | Select by the client's `id` instead of position |
-
 ```bash
-curl -s -X POST localhost:8000/export/pdf \
+curl -s -X POST 'localhost:8000/export?format=pdf' \
   -H 'content-type: application/json' -d @deck.json -o deck.pdf
 
-curl -s -X POST localhost:8000/thumbnail \
+curl -s -X POST 'localhost:8000/export?format=thumbnail&width=640' \
   -H 'content-type: application/json' \
-  -d '{"width":640,"theme":"…","slides":[{"id":1,"html":"…"}]}' \
-  -o cover.png
+  -d '{"theme":"…","slides":[{"id":1,"html":"…"}]}' -o cover.png
 ```
 
 ### Errors
@@ -201,6 +217,8 @@ Against a real deck from the lab:
 python scripts/smoke.py ../templates/boardroom      # in-process, writes out/
 python scripts/smoke.py ../templates/haze --url http://127.0.0.1:8000
 ```
+
+It calls every format against a real deck and reports page/image counts.
 
 ## Known limits
 
