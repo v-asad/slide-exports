@@ -44,7 +44,8 @@ def test_thumbnail_index_bounds(client):
     body["index"] = 5
     r = client.post("/thumbnail", json=body)
     assert r.status_code == 400
-    assert "past the last slide" in r.json()["error"]
+    # pydantic's "Value error, " prefix is stripped before it reaches the client
+    assert r.json()["error"] == "index 5 is past the last slide (1)"
 
 
 def test_body_size_guard(client):

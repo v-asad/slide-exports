@@ -5,6 +5,8 @@ client only ever reads `d.error`, so both are normalised here.
 """
 from __future__ import annotations
 
+import re
+
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
@@ -33,7 +35,8 @@ def install(app: FastAPI) -> None:
     async def _validation(_: Request, exc: RequestValidationError) -> JSONResponse:
         first = exc.errors()[0] if exc.errors() else {}
         loc = ".".join(str(p) for p in first.get("loc", ()) if p != "body")
-        msg = first.get("msg", "invalid request")
+        # pydantic prefixes messages raised from validators with "Value error, "
+        msg = re.sub(r"^(Value|Assertion) error, ", "", first.get("msg", "invalid request"))
         # 400 rather than FastAPI's 422: the Node routes answer bad input with 400.
         return _json(400, f"{loc}: {msg}" if loc else msg)
 
