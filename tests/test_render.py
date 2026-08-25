@@ -13,7 +13,7 @@ from fastapi.testclient import TestClient
 
 from app.main import app
 from app.renderer import renderer
-from tests.fixtures import deck, mixed_deck
+from tests.fixtures import deck, legacy_deck, mixed_deck
 
 
 @pytest.fixture(scope="module")
@@ -59,6 +59,7 @@ def test_png_zip_holds_one_image_per_slide(client):
     assert r.headers["content-type"] == "application/zip"
     with zipfile.ZipFile(io.BytesIO(r.content)) as zf:
         names = zf.namelist()
+        # ids are zero-padded so the files sort in presentation order
         assert names == [f"Q3 Review  Halden-{i:02d}.png" for i in (1, 2, 3)]
         for name in names:
             assert png_size(zf.read(name)) == (1920, 1080)
@@ -129,6 +130,21 @@ def test_mixed_theme_deck_keeps_every_slide_on_its_own_stylesheet(client):
     assert shades[0] < 60, "slide 1 should be dark"
     assert shades[1] > 200, "slide 2 should be light"
     assert shades[2] < 60, "slide 3 should still be dark"
+
+
+def test_zip_names_follow_client_slide_ids(client):
+    body = deck(2)
+    body["slides"][0]["id"] = 41
+    body["slides"][1]["id"] = 7
+    r = client.post("/export/png", json=body)
+    with zipfile.ZipFile(io.BytesIO(r.content)) as zf:
+        assert zf.namelist() == ["Q3 Review  Halden-41.png", "Q3 Review  Halden-07.png"]
+
+
+def test_legacy_payload_still_renders(client):
+    r = client.post("/export/pdf", json=legacy_deck(2))
+    assert r.status_code == 200, r.text
+    assert pdf_pages(r.content) == 2
 
 
 def test_mixed_theme_pdf_keeps_page_order(client):

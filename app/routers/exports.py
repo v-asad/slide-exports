@@ -71,13 +71,13 @@ async def export_png(deck: PngRequest) -> Response:
     themes, slides = parts(deck)
     images = await guarded(renderer.capture(themes, slides, deck.scale), "png export")
 
-    pad = max(2, len(str(len(images))))
+    pad = max(2, max(len(deck.slide_name(i)) for i in range(len(images))))
     buf = io.BytesIO()
     # Stored, not deflated: PNG is already compressed, so zipping again only
     # costs CPU.
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_STORED) as zf:
-        for i, png in enumerate(images, start=1):
-            zf.writestr(f"{deck.filename}-{i:0{pad}d}.png", png)
+        for i, png in enumerate(images):
+            zf.writestr(f"{deck.filename}-{deck.slide_name(i).zfill(pad)}.png", png)
     return attachment(buf.getvalue(), "application/zip", f"{deck.filename}-png.zip")
 
 

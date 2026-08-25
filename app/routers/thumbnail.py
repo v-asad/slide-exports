@@ -26,5 +26,5 @@ async def thumbnail(req: ThumbnailRequest) -> Response:
         renderer.thumbnail(req.theme_for(req.index), req.slides[req.index].html, req.width),
         "thumbnail",
     )
-    suffix = "cover" if req.index == 0 else f"slide-{req.index + 1}"
+    suffix = "cover" if req.index == 0 else f"slide-{req.slide_name(req.index)}"
     return attachment(png, "image/png", f"{req.filename}-{suffix}.png")

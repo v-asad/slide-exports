@@ -3,8 +3,8 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.main import app
-from app.schemas import DeckRequest
-from tests.fixtures import deck
+from app.schemas import DeckRequest, ThumbnailRequest
+from tests.fixtures import deck, legacy_deck
 
 
 @pytest.fixture(scope="module")
@@ -66,6 +66,49 @@ def test_filename_sanitising_matches_node():
     body = deck(1)
     body["title"] = "···"
     assert DeckRequest.model_validate(body).filename == "deck"
+
+
+def test_slide_count_must_match_the_array(client):
+    body = deck(2)
+    body["slideCount"] = 5
+    r = client.post("/export/pdf", json=body)
+    assert r.status_code == 400
+    assert r.json()["error"] == "slideCount is 5 but 2 slides were sent"
+
+
+def test_slide_count_is_optional(client):
+    body = deck(2)
+    del body["slideCount"]
+    assert DeckRequest.model_validate(body).slideCount is None
+
+
+def test_ids_drive_output_names():
+    parsed = DeckRequest.model_validate(
+        {"theme": "x", "slides": [{"id": 7, "html": "a"}, {"id": 9, "html": "b"}]}
+    )
+    assert [parsed.slide_name(i) for i in (0, 1)] == ["7", "9"]
+
+
+def test_ids_are_optional_and_fall_back_to_position():
+    parsed = DeckRequest.model_validate(deck(2, ids=False))
+    assert [parsed.slide_name(i) for i in (0, 1)] == ["1", "2"]
+
+
+def test_thumbnail_can_select_by_slide_id(client):
+    body = {**deck(3), "slide_id": 3}
+    parsed = ThumbnailRequest.model_validate(body)
+    assert parsed.index == 2
+
+    body["slide_id"] = 99
+    r = client.post("/thumbnail", json=body)
+    assert r.status_code == 400
+    assert r.json()["error"] == "no slide with id 99"
+
+
+def test_legacy_per_slide_theme_still_accepted():
+    parsed = DeckRequest.model_validate(legacy_deck(2))
+    assert parsed.theme == ""
+    assert parsed.theme_for(0).strip().startswith("*{margin:0")
 
 
 def test_health_reports_limits(client):

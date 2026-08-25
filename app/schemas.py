@@ -1,10 +1,12 @@
 """Request models.
 
-The payload mirrors what app/hslides/page.tsx already posts to
-/api/export-pdf — `{ title, slides: [{ html, theme }] }` — so the Next.js client
-can call this service without reshaping anything. Each slide carries the
-stylesheet it was authored against, which is deliberate in the parent app: a
-partial edit that replaces the shared theme must not break untouched slides.
+The payload is the deck shape the client sends:
+
+    { "slideCount": 12, "theme": "…css…", "slides": [ { "id": 1, "html": "…" } ] }
+
+`theme` is one deck-wide stylesheet and the slides are ordered `{id, html}`.
+A per-slide `theme` is still accepted so the existing Next.js export call
+(`slides: [{html, theme}]`) keeps working against the same endpoints.
 """
 from __future__ import annotations
 
@@ -17,9 +19,10 @@ from .config import settings
 
 
 class Slide(BaseModel):
-    html: str = Field(..., description="One <section class='slide'> at 1920x1080.")
+    id: Optional[int] = Field(None, description="Client-side slide id, used in output filenames.")
+    html: str = Field(..., description="The slide element, e.g. <div class='slide'>…</div>.")
     theme: Optional[str] = Field(
-        None, description="The slide's stylesheet. Falls back to the deck-level theme."
+        None, description="Legacy per-slide stylesheet. Overrides the deck theme for this slide."
     )
 
     @field_validator("html")
@@ -32,9 +35,10 @@ class Slide(BaseModel):
 
 class DeckRequest(BaseModel):
     title: Optional[str] = None
-    theme: Optional[str] = Field(
-        None, description="Shared stylesheet, used for any slide that omits its own."
+    slideCount: Optional[int] = Field(  # noqa: N815 - the client sends camelCase
+        None, description="Expected number of slides; checked against the array if sent."
     )
+    theme: str = Field("", description="The deck stylesheet, as raw CSS or a <style> block.")
     slides: list[Slide] = Field(..., min_length=1, description="Slides in presentation order.")
 
     @field_validator("slides")
@@ -45,16 +49,24 @@ class DeckRequest(BaseModel):
         return v
 
     @model_validator(mode="after")
-    def _themed(self) -> "DeckRequest":
-        missing = [i + 1 for i, s in enumerate(self.slides) if not (s.theme or self.theme)]
-        if missing:
+    def _consistent(self) -> "DeckRequest":
+        # A mismatch usually means the body was truncated in transit, which is
+        # worth failing loudly rather than silently exporting a short deck.
+        if self.slideCount is not None and self.slideCount != len(self.slides):
             raise ValueError(
-                f"slide {missing[0]} has no theme — send it per slide or as a deck-level theme"
+                f"slideCount is {self.slideCount} but {len(self.slides)} slides were sent"
             )
+        if not self.theme.strip() and any(not (s.theme or "").strip() for s in self.slides):
+            raise ValueError("theme is required — send it deck-level or on every slide")
         return self
 
     def theme_for(self, index: int) -> str:
-        return self.slides[index].theme or self.theme or ""
+        return self.slides[index].theme or self.theme
+
+    def slide_name(self, index: int) -> str:
+        """Prefer the client's own id so exported files line up with its state."""
+        slide = self.slides[index]
+        return str(slide.id) if slide.id is not None else str(index + 1)
 
     @property
     def filename(self) -> str:
@@ -75,9 +87,17 @@ class PptxRequest(DeckRequest):
 class ThumbnailRequest(DeckRequest):
     width: int = Field(1280, ge=320, le=1920, description="Output width in pixels; 16:9 is kept.")
     index: int = Field(0, ge=0, description="Which slide to shoot. 0 is the cover.")
+    slide_id: Optional[int] = Field(
+        None, description="Select by the client's slide id instead of position."
+    )
 
     @model_validator(mode="after")
-    def _in_range(self) -> "ThumbnailRequest":
-        if self.index >= len(self.slides):
+    def _resolve_target(self) -> "ThumbnailRequest":
+        if self.slide_id is not None:
+            match = [i for i, s in enumerate(self.slides) if s.id == self.slide_id]
+            if not match:
+                raise ValueError(f"no slide with id {self.slide_id}")
+            object.__setattr__(self, "index", match[0])
+        elif self.index >= len(self.slides):
             raise ValueError(f"index {self.index} is past the last slide ({len(self.slides) - 1})")
         return self
