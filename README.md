@@ -1,0 +1,174 @@
+# slide-exports
+
+A FastAPI rendering service for the HTML slide decks produced by the HTML Slides
+lab. Post a deck, get back a **PDF**, a **zip of PNGs**, a **PPTX**, or a single
+**cover thumbnail**.
+
+The decks are plain HTML: each slide is a self-contained
+`<section class="slide">` on a fixed 1920×1080 canvas, paired with the
+stylesheet it was authored against. This service renders them in a real browser,
+which is the only way to get them right — they use CSS grid, flexbox,
+`aspect-ratio`, `backdrop-filter`, inline SVG charts and multi-stop gradients.
+
+## Quick start
+
+```bash
+python3.11 -m venv .venv && source .venv/bin/activate
+pip install -r requirements.txt
+cp .env.example .env                 # optional; every setting has a default
+uvicorn app.main:app --reload --port 8000
+```
+
+Playwright drives the **installed Google Chrome** by default (`channel=chrome`),
+so there is no 150 MB browser download and the deployment story matches
+`app/api/export-pdf/route.ts`, which shells out to system Chrome. To use
+Playwright's own build instead, set `BROWSER_CHANNEL=` and run
+`playwright install chromium`.
+
+Interactive docs: <http://127.0.0.1:8000/docs> · health: `GET /health`.
+
+## Endpoints
+
+| Method | Path | Returns | Notes |
+|---|---|---|---|
+| `POST` | `/export/pdf` | `application/pdf` | One 1920×1080 page per slide, vector text |
+| `POST` | `/export/png` | `application/zip` | One PNG per slide, `scale` 0.25–3 |
+| `POST` | `/export/pptx` | `…presentationml.presentation` | 16:9, one full-bleed render per slide |
+| `POST` | `/thumbnail` | `image/png` | One slide at `width`, default the cover |
+| `GET` | `/health` | `application/json` | Renderer status and limits |
+
+### Request body
+
+The same payload the Next.js client already posts to `/api/export-pdf`, so the
+app can call this service without reshaping anything:
+
+```jsonc
+{
+  "title": "Q3 Board Review",          // optional, used for the filename
+  "slides": [
+    {
+      "html": "<section class=\"slide\">…</section>",
+      "theme": "<style>…</style>"      // the stylesheet this slide was authored against
+    }
+  ]
+}
+```
+
+`theme` may also be given once at the top level and applies to any slide that
+omits its own. It accepts either a full `<style>…</style>` block (what the app
+sends) or raw CSS (what `theme.css` on disk contains).
+
+Per-endpoint extras, all optional:
+
+| Field | Endpoints | Default | Range |
+|---|---|---|---|
+| `scale` | `/export/png` | `1` | 0.25–3 (device pixel ratio) |
+| `scale` | `/export/pptx` | `2` | 1–3 |
+| `width` | `/thumbnail` | `1280` | 320–1920 (16:9 is kept) |
+| `index` | `/thumbnail` | `0` | 0-based; 0 is the cover |
+
+```bash
+curl -s -X POST localhost:8000/export/pdf \
+  -H 'content-type: application/json' -d @deck.json -o deck.pdf
+
+curl -s -X POST localhost:8000/thumbnail \
+  -H 'content-type: application/json' \
+  -d '{"width":640,"title":"deck","theme":"<style>…</style>","slides":[{"html":"…"}]}' \
+  -o cover.png
+```
+
+### Errors
+
+`{"error": "…"}` with a matching status, the shape the Node routes use and the
+only field the client reads:
+
+| Status | When |
+|---|---|
+| `400` | Missing or malformed input — including validation failures, which FastAPI would otherwise report as a 422 with a `detail` array |
+| `413` | Body over `MAX_BODY_MB` |
+| `501` | No browser could be launched (the client can fall back to its HTML export) |
+| `500` | The render itself failed |
+
+## Why it is built this way
+
+**One browser, one context per request.** Chromium is launched with the app and
+reused; every request gets a fresh context so one deck's stylesheet can never
+leak into the next.
+
+**Animations are frozen before capture.** Every slide stages its reveal with
+`animation: rise … both`, which *starts at `opacity: 0`*. Capturing or printing
+without neutralising it races the animation and can emit a blank element. Both
+the capture and print documents disable animation, so output is deterministic
+rather than dependent on how fast fonts arrived. `tests/test_render.py` asserts
+the heading actually renders.
+
+**Mixed-theme decks stay correct.** The parent app binds a theme per slide
+precisely because a partial restyle can leave slides on different stylesheets.
+Concatenating two themes into one document would let the later `:root` win and
+silently restyle earlier slides, so:
+
+* captures group slides by stylesheet and render each group in its own page;
+* PDFs print each consecutive run of one stylesheet separately and stitch the
+  parts with `pypdf`, preserving slide order.
+
+A deck with a single theme — the normal case — takes the one-render fast path
+and never touches `pypdf`.
+
+**Webfonts are waited for.** Themes `@import` from Google Fonts. The renderer
+waits for network idle and `document.fonts.ready`, then a short settle. If the
+font network is slow the export still completes in a fallback face rather than
+failing.
+
+**Thumbnails scale before capture,** not after: the slide is rendered into a
+viewport of the requested width with a CSS transform, so type and SVG stay
+vector-crisp instead of being downsampled from a 1920px raster.
+
+**PPTX slides are images.** These decks are CSS — there is no lossless mapping
+from `backdrop-filter`, gradients and inline SVG charts to PowerPoint shapes.
+Re-drawing them as native shapes would quietly change the design, so each slide
+goes in as one full-bleed render at 2× and the deck opens looking exactly as
+authored. The trade is that the text is rasterised, so it is not editable in
+PowerPoint. PDF keeps real, selectable text; use that when text matters.
+
+## Configuration
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `BROWSER_CHANNEL` | `chrome` | Playwright channel; empty falls back to bundled Chromium |
+| `BROWSER_EXECUTABLE` | — | Explicit browser path; overrides the channel |
+| `MAX_SLIDES` | `200` | Rejects oversized decks |
+| `MAX_BODY_MB` | `64` | Hydrated decks carry base64 photographs inline, so bodies are large by design |
+| `RENDER_CONCURRENCY` | `4` | Simultaneous browser contexts |
+| `RENDER_TIMEOUT_MS` | `120000` | Per-page timeout |
+| `FONT_SETTLE_MS` | `1500` | Grace period after `document.fonts.ready` |
+| `CORS_ORIGINS` | `http://localhost:3000` | Comma separated, or `*` |
+
+## Tests
+
+```bash
+pytest                       # contract tests + real-browser render tests
+pytest tests/test_contract.py    # no browser needed
+```
+
+The render tests skip themselves when no browser can be launched. They check
+page count and PDF page size (1440×810 pt = 1920×1080 px at 96 dpi — anything
+else means Chrome rescaled to A4), PNG dimensions and scaling, PPTX slide size
+and media count, that PDF text stays selectable, that the reveal animation does
+not capture blank, and that a mixed-theme deck keeps each slide on its own
+stylesheet.
+
+Against a real deck from the lab:
+
+```bash
+python scripts/smoke.py ../templates/boardroom      # in-process, writes out/
+python scripts/smoke.py ../templates/haze --url http://127.0.0.1:8000
+```
+
+## Known limits
+
+* **Photographs must already be hydrated.** Slides carry `data-img` briefs that
+  the client fills in with generated images; this service renders whatever HTML
+  it is given, so an unhydrated deck exports with its gradient placeholders.
+* **PPTX text is not editable** — see above.
+* **Fonts need network at render time** unless you self-host them; an offline
+  runner will silently substitute faces.
